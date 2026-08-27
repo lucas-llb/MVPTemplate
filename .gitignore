@@ -1,0 +1,9 @@
+.env
+**/bin/
+**/obj/
+**/appsettings.Development.json
+src/frontend/.next/
+src/frontend/node_modules/
+src/testing/**/TestResults/
+src/testing/**/test-results/
+src/testing/**/playwright-report/

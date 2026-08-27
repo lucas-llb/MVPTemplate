@@ -1,0 +1,7 @@
+@MvpTemplate.Web_HostAddress = http://localhost:5000
+
+### Smoke-test endpoint
+GET {{MvpTemplate.Web_HostAddress}}/api/hello
+Accept: application/json
+
+###

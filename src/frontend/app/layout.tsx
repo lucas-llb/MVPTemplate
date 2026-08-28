@@ -1,9 +1,16 @@
 import type { Metadata } from "next";
+import { getRuntimeAppConfig } from "../lib/runtime-config";
 import "./globals.css";
 
-export const metadata: Metadata = {
-  title: "MvpTemplate",
-  description: "MvpTemplate frontend",
+export const dynamic = "force-dynamic";
+
+export const generateMetadata = (): Metadata => {
+  const { name, description } = getRuntimeAppConfig();
+
+  return {
+    title: name,
+    description,
+  };
 };
 
 export default function RootLayout({
@@ -11,8 +18,10 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const { locale } = getRuntimeAppConfig();
+
   return (
-    <html lang="en">
+    <html lang={locale}>
       <body>{children}</body>
     </html>
   );

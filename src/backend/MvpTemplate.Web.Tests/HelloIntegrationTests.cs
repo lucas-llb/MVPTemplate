@@ -1,32 +1,20 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
-using Microsoft.AspNetCore.Mvc.Testing;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.EntityFrameworkCore;
-using MvpTemplate.Infrastructure.Data;
+using MvpTemplate.Web.Tests.Infrastructure;
 
 namespace MvpTemplate.Web.Tests;
 
-public class HelloIntegrationTests : IClassFixture<WebApplicationFactory<Program>>
+ [Collection(PostgreSqlRedisCollection.Name)]
+public sealed class HelloIntegrationTests : IDisposable
 {
+    private readonly MvpTemplateWebApplicationFactory _factory;
     private readonly HttpClient _client;
 
-    public HelloIntegrationTests(WebApplicationFactory<Program> factory)
+    public HelloIntegrationTests(PostgreSqlRedisFixture fixture)
     {
-        _client = factory.WithWebHostBuilder(builder =>
-        {
-            builder.ConfigureServices(services =>
-            {
-                // Replace the real DbContext registration with an in-memory one
-                // so integration tests don't need a live PostgreSQL instance.
-                services.RemoveAll<DbContextOptions<AppDbContext>>();
-                services.RemoveAll<AppDbContext>();
-                services.AddDbContext<AppDbContext>(options =>
-                    options.UseInMemoryDatabase("TestDb"));
-            });
-        }).CreateClient();
+        _factory = new MvpTemplateWebApplicationFactory(fixture);
+        _client = _factory.CreateClient();
     }
 
     [Fact]
@@ -39,6 +27,8 @@ public class HelloIntegrationTests : IClassFixture<WebApplicationFactory<Program
         body.Should().NotBeNull();
         body!.Message.Should().Be("Hello from Backend");
     }
+
+    public void Dispose() => _factory.Dispose();
 
     private record HelloResponse(string Message);
 }

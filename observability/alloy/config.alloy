@@ -1,0 +1,115 @@
+otelcol.receiver.otlp "backend" {
+  grpc {
+    endpoint = "0.0.0.0:4317"
+  }
+
+  http {
+    endpoint = "0.0.0.0:4318"
+  }
+
+  output {
+    traces = [otelcol.processor.memory_limiter.traces.input]
+  }
+}
+
+otelcol.processor.memory_limiter "traces" {
+  check_interval = "1s"
+  limit = "256MiB"
+  spike_limit = "64MiB"
+
+  output {
+    traces = [otelcol.processor.batch.traces.input]
+  }
+}
+
+otelcol.processor.batch "traces" {
+  timeout = "1s"
+  send_batch_size = 256
+
+  output {
+    traces = [otelcol.exporter.otlp.tempo.input]
+  }
+}
+
+otelcol.exporter.otlp "tempo" {
+  timeout = "5s"
+
+  client {
+    endpoint = "tempo:4317"
+
+    tls {
+      insecure = true
+    }
+  }
+}
+
+discovery.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+  targets = discovery.docker.containers.targets
+
+  // Collect only containers explicitly opted into this convention. This keeps collection
+  // portable across Compose project names and prevents unrelated Docker logs from leaking in.
+  rule {
+    source_labels = ["__meta_docker_container_label_com_mvptemplate_observability"]
+    regex = "^true$"
+    action = "keep"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex = "/(.*)"
+    target_label = "container"
+  }
+
+  rule {
+    source_labels = ["__meta_docker_container_label_com_docker_compose_service"]
+    target_label = "compose_service"
+  }
+}
+
+loki.source.docker "containers" {
+  host = "unix:///var/run/docker.sock"
+  targets = discovery.relabel.containers.output
+  labels = {
+    job = "docker",
+    environment = "local",
+  }
+  forward_to = [loki.process.containers.receiver]
+}
+
+loki.process "containers" {
+  stage.json {
+    expressions = {
+      level = "level",
+      trace_id = "trace_id",
+      span_id = "span_id",
+      service_name = "service.name",
+    }
+  }
+
+  stage.labels {
+    values = {
+      level = "level",
+      service = "service_name",
+    }
+  }
+
+  // Keep correlation IDs queryable without creating one Loki stream per request.
+  stage.structured_metadata {
+    values = {
+      trace_id = "trace_id",
+      span_id = "span_id",
+    }
+  }
+
+  forward_to = [loki.write.local.receiver]
+}
+
+loki.write "local" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}

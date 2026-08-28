@@ -1,0 +1,14 @@
+.git
+.gitignore
+node_modules/
+.next/
+coverage/
+test-results/
+playwright-report/
+**/bin/
+**/obj/
+__tests__/
+**/*.test.*
+.env
+.env.*
+!.env.example

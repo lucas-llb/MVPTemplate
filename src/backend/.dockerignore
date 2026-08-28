@@ -1,0 +1,10 @@
+.git
+.gitignore
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+**/*.suo
+**/appsettings.Development.json
+**/*Tests/**/*.cs
+**/*Test*.cs

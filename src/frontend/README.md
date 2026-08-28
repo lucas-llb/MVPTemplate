@@ -21,10 +21,18 @@ Two independent paths, both pointing at the ASP.NET Core API on port 5000:
 | Caller | Path | Configured in |
 |--------|------|---------------|
 | Server Components (`app/page.tsx`) | direct server-to-server fetch of `$BACKEND_URL/api/hello` | `BACKEND_URL` env var, defaults to `http://localhost:5000` |
-| Browser / Client Components | `fetch('/api/hello')` — proxied by Next, so no CORS setup is needed | `rewrites()` in `next.config.ts` |
+| Browser / Client Components | `fetch('/api/hello')` — proxied by the Next Route Handler, so no CORS setup is needed | `app/api/hello/route.ts`, reads `BACKEND_URL` per request |
 
 Server Components cannot use relative URLs, which is why `app/page.tsx` calls the
-absolute `BACKEND_URL` instead of going through the rewrite.
+absolute `BACKEND_URL` instead of going through the browser proxy. The proxy reads
+`BACKEND_URL` at request time, so one built image can run with different Compose/runtime
+values; `next.config.ts` contains security headers only and does not resolve backend URLs
+during `next build`.
+
+`APP_NAME`, `APP_DESCRIPTION`, and `APP_LOCALE` are server-side runtime settings. They
+configure the page heading, metadata, and document language, with defaults
+`MvpTemplate`, `MvpTemplate frontend`, and `en`. The root layout and page use dynamic
+rendering so values injected when the container starts are not frozen into the image.
 
 ## Scripts
 
@@ -44,5 +52,5 @@ app/
   page.tsx       # Index route — Server Component, fetches GET /api/hello
   globals.css
 __tests__/       # Jest tests
-next.config.ts   # /api/* rewrite to the backend
+next.config.ts   # security headers
 ```

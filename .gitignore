@@ -1,6 +1,10 @@
 .env
 **/bin/
 **/obj/
+**/TestResults/
+**/coverage/
+**/playwright-report/
+**/test-results/
 **/appsettings.Development.json
 src/frontend/.next/
 src/frontend/node_modules/

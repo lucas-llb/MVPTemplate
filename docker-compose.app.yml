@@ -1,0 +1,77 @@
+services:
+  postgres:
+    ports: !override []
+    networks:
+      - app
+
+  redis:
+    ports: !override []
+    networks:
+      - app
+
+  backend:
+    build:
+      context: ./src/backend
+      dockerfile: Dockerfile
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ASPNETCORE_HTTP_PORTS: "8080"
+      ConnectionStrings__DefaultConnection: Host=postgres;Port=5432;Database=${POSTGRES_DB:-mvptemplate};Username=${POSTGRES_USER:-postgres};Password=${POSTGRES_PASSWORD:-postgres}
+      Redis__Enabled: "true"
+      Redis__Required: "true"
+      Redis__Configuration: ${REDIS_CONFIGURATION:-redis:6379}
+      Redis__InstanceName: ${REDIS_INSTANCE_NAME:-MvpTemplate:}
+      Redis__ConnectTimeoutMs: ${REDIS_CONNECT_TIMEOUT_MS:-5000}
+      Redis__SyncTimeoutMs: ${REDIS_SYNC_TIMEOUT_MS:-5000}
+      Telemetry__Enabled: ${TELEMETRY_ENABLED:-false}
+    labels:
+      com.mvptemplate.observability: "true"
+    ports:
+      - "5000:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/health/live > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - app
+
+  frontend:
+    build:
+      context: ./src/frontend
+      dockerfile: Dockerfile
+    environment:
+      BACKEND_URL: ${BACKEND_URL:-http://backend:8080}
+      NODE_ENV: production
+      HOSTNAME: 0.0.0.0
+      PORT: "3000"
+      APP_NAME: ${APP_NAME:-MvpTemplate}
+      APP_DESCRIPTION: ${APP_DESCRIPTION:-MvpTemplate frontend}
+      APP_LOCALE: ${APP_LOCALE:-en}
+    labels:
+      com.mvptemplate.observability: "true"
+    ports:
+      - "3000:3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/ > /dev/null || exit 1"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - app
+
+networks:
+  app:
+    driver: bridge

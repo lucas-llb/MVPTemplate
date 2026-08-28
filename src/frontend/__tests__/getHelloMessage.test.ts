@@ -12,6 +12,24 @@
  *   - Error path: backend returns non-2xx → fallback "Backend unavailable"
  */
 
+import { isValidElement, type ReactElement, type ReactNode } from "react";
+
+type MessageProps = {
+  children?: ReactNode;
+  "data-testid"?: string;
+};
+
+type MessageElement = ReactElement<MessageProps>;
+
+const findMessage = (node: ReactNode): MessageElement | undefined => {
+  if (Array.isArray(node)) return node.map(findMessage).find((child) => child !== undefined);
+  if (!isValidElement(node)) return undefined;
+
+  const elementNode = node as MessageElement;
+  if (elementNode.props["data-testid"] === "backend-message") return elementNode;
+  return findMessage(elementNode.props.children);
+};
+
 // Restore modules between tests so BACKEND_URL env var changes take effect.
 beforeEach(() => {
   jest.resetModules();
@@ -49,12 +67,7 @@ describe("getHelloMessage (via Home component)", () => {
     const element = await Home();
 
     // The rendered <p> holds the resolved message
-    const p = (element as React.ReactElement<{ children: React.ReactNode[] }>)
-      .props.children as React.ReactElement[];
-    const pTag = p.find(
-      (c): c is React.ReactElement =>
-        typeof c === "object" && c !== null && (c as React.ReactElement).props?.["data-testid"] === "backend-message"
-    );
+    const pTag = findMessage(element);
     expect(pTag).toBeDefined();
     expect(pTag!.props.children).toBe("Hello from Backend");
   });
@@ -90,12 +103,7 @@ describe("getHelloMessage (via Home component)", () => {
     const { default: Home } = await import("../app/page");
     const element = await Home();
 
-    const p = (element as React.ReactElement<{ children: React.ReactNode[] }>)
-      .props.children as React.ReactElement[];
-    const pTag = p.find(
-      (c): c is React.ReactElement =>
-        typeof c === "object" && c !== null && (c as React.ReactElement).props?.["data-testid"] === "backend-message"
-    );
+    const pTag = findMessage(element);
     expect(pTag).toBeDefined();
     expect(pTag!.props.children).toBe("Backend unavailable");
   });
@@ -106,12 +114,7 @@ describe("getHelloMessage (via Home component)", () => {
     const { default: Home } = await import("../app/page");
     const element = await Home();
 
-    const p = (element as React.ReactElement<{ children: React.ReactNode[] }>)
-      .props.children as React.ReactElement[];
-    const pTag = p.find(
-      (c): c is React.ReactElement =>
-        typeof c === "object" && c !== null && (c as React.ReactElement).props?.["data-testid"] === "backend-message"
-    );
+    const pTag = findMessage(element);
     expect(pTag).toBeDefined();
     expect(pTag!.props.children).toBe("Backend unavailable");
   });

@@ -1,29 +1,57 @@
-import { render, screen } from "@testing-library/react";
-import "@testing-library/jest-dom";
+import { isValidElement, type ReactElement, type ReactNode } from "react";
 
-// Mock the async page component
-jest.mock("../app/page", () => ({
-  __esModule: true,
-  default: function MockHome() {
-    return (
-      <main>
-        <h1>MvpTemplate</h1>
-        <p data-testid="backend-message">Hello from Backend</p>
-      </main>
-    );
-  },
-}));
+type MessageProps = {
+  children?: ReactNode;
+  "data-testid"?: string;
+};
 
-import Home from "../app/page";
+type MessageElement = ReactElement<MessageProps>;
+
+const findMessage = (node: ReactNode): MessageElement | undefined => {
+  if (Array.isArray(node)) {
+    return node.map(findMessage).find((child) => child !== undefined);
+  }
+  if (!isValidElement(node)) {
+    return undefined;
+  }
+  const elementNode = node as MessageElement;
+  if (elementNode.props["data-testid"] === "backend-message") {
+    return elementNode;
+  }
+  return findMessage(elementNode.props.children);
+};
+
+const messageFromPage = (element: ReactElement): string => {
+  const message = findMessage(element);
+  if (!message) {
+    throw new Error("backend message element not found");
+  }
+  return message.props.children as string;
+};
 
 describe("Home page", () => {
-  it("renders the backend message", () => {
-    render(<Home />);
-    expect(screen.getByTestId("backend-message")).toHaveTextContent("Hello from Backend");
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
-  it("renders the MvpTemplate heading", () => {
-    render(<Home />);
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("MvpTemplate");
+  it("renders exact backend message in the stable test target", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      json: jest.fn().mockResolvedValue({ message: "Hello from Backend" }),
+    });
+
+    const { default: Home } = await import("../app/page");
+    const element = await Home();
+
+    expect(messageFromPage(element)).toBe("Hello from Backend");
+  });
+
+  it("renders safe unavailable state when backend fails", async () => {
+    global.fetch = jest.fn().mockRejectedValue(new Error("secret stack trace"));
+
+    const { default: Home } = await import("../app/page");
+    const element = await Home();
+
+    expect(messageFromPage(element)).toBe("Backend unavailable");
   });
 });

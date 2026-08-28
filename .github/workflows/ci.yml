@@ -1,0 +1,332 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_VERSION: 10.0.x
+  NODE_VERSION: 22.x
+
+jobs:
+  backend:
+    name: backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: setupDotnet
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: cacheNugetPackages
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('src/backend/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: prepareBackendArtifacts
+        shell: bash
+        run: |
+          mkdir -p TestResults/backend
+          printf 'backend job started\n' > TestResults/backend/job-status.txt
+      - name: restoreBackend
+        run: dotnet restore src/backend/MvpTemplate.sln
+      - name: buildBackend
+        run: dotnet build src/backend/MvpTemplate.sln --configuration Release --no-restore --no-incremental
+      - name: testBackendWithCoverage
+        run: dotnet test src/backend/MvpTemplate.sln --configuration Release --no-build --logger "trx;LogFileName=backend.trx" --collect:"XPlat Code Coverage" --results-directory TestResults/backend
+      - name: enforceBackendCoverageThreshold
+        shell: pwsh
+        run: |
+          $coverageDirectory = Join-Path $env:GITHUB_WORKSPACE 'TestResults/backend'
+          $coverageFiles = @(Get-ChildItem -LiteralPath $coverageDirectory -Filter 'coverage.cobertura.xml' -File -Recurse -ErrorAction Stop)
+          if ($coverageFiles.Count -eq 0) { throw "No Cobertura XML found under $coverageDirectory." }
+
+          $totalLinesCovered = 0L
+          $totalLinesValid = 0L
+          foreach ($coverageFile in $coverageFiles) {
+            $xmlReaderSettings = [System.Xml.XmlReaderSettings]::new()
+            $xmlReaderSettings.DtdProcessing = [System.Xml.DtdProcessing]::Prohibit
+            $xmlReaderSettings.XmlResolver = $null
+            $xmlReader = $null
+            try {
+              $xmlReader = [System.Xml.XmlReader]::Create($coverageFile.FullName, $xmlReaderSettings)
+              $coverageDocument = [System.Xml.XmlDocument]::new()
+              $coverageDocument.Load($xmlReader)
+            } catch {
+              throw "Could not parse Cobertura XML '$($coverageFile.FullName)': $($_.Exception.Message)"
+            } finally {
+              if ($null -ne $xmlReader) { $xmlReader.Dispose() }
+            }
+
+            $coverageNode = $coverageDocument.SelectSingleNode('/coverage')
+            if ($null -eq $coverageNode) { throw "Cobertura XML '$($coverageFile.FullName)' has no coverage root element." }
+            try {
+              $linesCovered = [long]::Parse($coverageNode.GetAttribute('lines-covered'), [Globalization.CultureInfo]::InvariantCulture)
+              $linesValid = [long]::Parse($coverageNode.GetAttribute('lines-valid'), [Globalization.CultureInfo]::InvariantCulture)
+            } catch {
+              throw "Cobertura XML '$($coverageFile.FullName)' has invalid lines-covered or lines-valid values."
+            }
+            if ($linesCovered -lt 0 -or $linesValid -le 0 -or $linesCovered -gt $linesValid) {
+              throw "Cobertura XML '$($coverageFile.FullName)' has inconsistent line counts."
+            }
+            $totalLinesCovered += $linesCovered
+            $totalLinesValid += $linesValid
+          }
+
+          $minimumLineCoveragePercent = 70
+          $coveragePercent = $totalLinesCovered / $totalLinesValid * 100
+          $formattedCoveragePercent = $coveragePercent.ToString('F2', [Globalization.CultureInfo]::InvariantCulture)
+          Write-Host "Backend line coverage: $totalLinesCovered/$totalLinesValid ($formattedCoveragePercent%)."
+          if ($coveragePercent -lt $minimumLineCoveragePercent) {
+            throw "Backend line coverage $formattedCoveragePercent% is below required minimum $minimumLineCoveragePercent%."
+          }
+      - name: uploadBackendTestResults
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-test-results
+          path: TestResults/backend
+          if-no-files-found: warn
+      - name: uploadBackendCoverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-coverage
+          path: TestResults/backend
+          if-no-files-found: warn
+
+  frontend:
+    name: frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: setupNode
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: prepareFrontendCoverage
+        shell: bash
+        run: |
+          mkdir -p src/frontend/coverage
+          printf 'frontend job started\n' > src/frontend/coverage/job-status.txt
+      - name: installFrontendDependencies
+        run: npm ci --prefix src/frontend
+      - name: lintFrontend
+        run: npm --prefix src/frontend run lint
+      - name: typecheckFrontend
+        run: npm --prefix src/frontend run typecheck
+      - name: testFrontendWithCoverage
+        run: npm --prefix src/frontend test -- --ci --coverage
+      - name: buildFrontend
+        run: npm --prefix src/frontend run build
+      - name: uploadFrontendCoverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend-coverage
+          path: src/frontend/coverage
+          if-no-files-found: warn
+
+  integration:
+    name: integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: setupDotnet
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: cacheNugetPackages
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('src/backend/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
+      - name: prepareIntegrationArtifacts
+        shell: bash
+        run: |
+          mkdir -p TestResults/integration
+          printf 'integration job started\n' > TestResults/integration/job-status.txt
+      - name: restoreBackend
+        run: dotnet restore src/backend/MvpTemplate.sln
+      - name: buildBackend
+        run: dotnet build src/backend/MvpTemplate.sln --configuration Release --no-restore --no-incremental
+      - name: startIntegrationDependencies
+        run: docker compose -p mvptemplate-ci-integration -f docker-compose.yml up -d --wait postgres redis
+      - name: testIntegrationWithCoverage
+        run: dotnet test src/backend/MvpTemplate.sln --configuration Release --no-build --logger "trx;LogFileName=integration.trx" --collect:"XPlat Code Coverage" --results-directory TestResults/integration
+      - name: collectIntegrationComposeLogs
+        if: failure()
+        shell: bash
+        run: docker compose -p mvptemplate-ci-integration -f docker-compose.yml logs --no-color > TestResults/integration/compose.log 2>&1
+      - name: stopIntegrationDependencies
+        if: always()
+        run: docker compose -p mvptemplate-ci-integration -f docker-compose.yml down --remove-orphans
+      - name: uploadIntegrationResults
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: integration-results
+          path: TestResults/integration
+          if-no-files-found: warn
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      E2E_COMPOSE_PROJECT: mvptemplate-ci-e2e
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: setupDotnet
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: cacheNugetPackages
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-e2e-${{ hashFiles('src/testing/**/*.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-e2e-
+      - name: prepareE2eArtifacts
+        shell: bash
+        run: |
+          mkdir -p TestResults/e2e TestResults/playwright TestResults/compose-logs
+          printf 'e2e job started\n' > TestResults/e2e/job-status.txt
+          printf 'compose logs collected on failure\n' > TestResults/compose-logs/job-status.txt
+      - name: buildE2eTests
+        run: dotnet build src/testing/MvpTemplate.E2E.Tests/MvpTemplate.E2E.Tests.csproj --configuration Release
+      - name: installChromium
+        run: pwsh src/testing/MvpTemplate.E2E.Tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+      - name: startApplicationCompose
+        run: docker compose -p "$E2E_COMPOSE_PROJECT" -f docker-compose.yml -f docker-compose.app.yml up -d --build --wait
+      - name: runE2eTests
+        env:
+          E2E_BASE_URL: http://localhost:3000
+          PLAYWRIGHT_ARTIFACTS_DIR: ${{ github.workspace }}/TestResults/playwright
+        run: dotnet test src/testing/MvpTemplate.E2E.sln --configuration Release --no-build --settings src/testing/MvpTemplate.E2E.Tests/playwright.runsettings --logger "trx;LogFileName=e2e.trx" --results-directory TestResults/e2e
+      - name: collectE2eFailureEvidence
+        if: failure()
+        shell: bash
+        run: |
+          docker compose -p "$E2E_COMPOSE_PROJECT" -f docker-compose.yml -f docker-compose.app.yml logs --no-color > TestResults/compose-logs/docker-compose.log 2>&1
+          find TestResults -maxdepth 4 -type f -print
+      - name: stopApplicationCompose
+        if: always()
+        run: docker compose -p "$E2E_COMPOSE_PROJECT" -f docker-compose.yml -f docker-compose.app.yml down --remove-orphans
+      - name: uploadE2eResults
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: e2e-results
+          path: |
+            TestResults/e2e
+            TestResults/playwright
+          if-no-files-found: warn
+      - name: uploadComposeLogs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: compose-logs
+          path: TestResults/compose-logs
+          if-no-files-found: warn
+
+  security:
+    name: security
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: setupDotnet
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: ${{ env.DOTNET_VERSION }}
+      - name: setupNode
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: src/frontend/package-lock.json
+      - name: prepareSecurityReports
+        shell: bash
+        run: mkdir -p TestResults/security
+      - name: restoreBackendForAudit
+        run: dotnet restore src/backend/MvpTemplate.sln
+      - name: auditNugetDependencies
+        shell: pwsh
+        run: |
+          $nugetReportPath = 'TestResults/security/nuget-audit.txt'
+          dotnet list src/backend/MvpTemplate.sln package --vulnerable --include-transitive *>&1 | Tee-Object -FilePath $nugetReportPath
+          $nugetExitCode = $LASTEXITCODE
+          $nugetReport = Get-Content -Raw -LiteralPath $nugetReportPath
+          $highOrCritical = [regex]::Matches($nugetReport, '(?im)^\s*\S.*\b(?:High|Critical)\b').Count
+          $moderate = [regex]::Matches($nugetReport, '(?im)^\s*\S.*\bModerate\b').Count
+          @{ commandExitCode = $nugetExitCode; highOrCritical = $highOrCritical; moderate = $moderate } | ConvertTo-Json | Set-Content -LiteralPath TestResults/security/nuget-status.json
+          if ($moderate -gt 0) { Write-Warning "NuGet audit found $moderate moderate vulnerability record(s). Review TestResults/security/nuget-audit.txt." }
+      - name: installFrontendDependencies
+        run: npm ci --prefix src/frontend
+      - name: auditNpmDependencies
+        shell: pwsh
+        run: |
+          $npmReportPath = 'TestResults/security/npm-audit.json'
+          npm --prefix src/frontend audit --json *> $npmReportPath
+          $npmExitCode = $LASTEXITCODE
+          $npmHigh = 0
+          $npmCritical = 0
+          $npmModerate = 0
+          $npmReportValid = $false
+          if (Test-Path -LiteralPath $npmReportPath) {
+            try {
+              $npmReport = Get-Content -Raw -LiteralPath $npmReportPath | ConvertFrom-Json
+              if ($npmReport.metadata.vulnerabilities) {
+                $npmHigh = [int]$npmReport.metadata.vulnerabilities.high
+                $npmCritical = [int]$npmReport.metadata.vulnerabilities.critical
+                $npmModerate = [int]$npmReport.metadata.vulnerabilities.moderate
+                $npmReportValid = $true
+              }
+            } catch { $npmReportValid = $false }
+          }
+          @{ commandExitCode = $npmExitCode; reportValid = $npmReportValid; high = $npmHigh; critical = $npmCritical; moderate = $npmModerate } | ConvertTo-Json | Set-Content -LiteralPath TestResults/security/npm-status.json
+          if ($npmModerate -gt 0) { Write-Warning "npm audit found $npmModerate moderate vulnerability record(s). Review TestResults/security/npm-audit.json." }
+      - name: enforceSecurityThresholds
+        shell: pwsh
+        run: |
+          $nugetStatus = Get-Content -Raw -LiteralPath TestResults/security/nuget-status.json | ConvertFrom-Json
+          $npmStatus = Get-Content -Raw -LiteralPath TestResults/security/npm-status.json | ConvertFrom-Json
+          if ($nugetStatus.commandExitCode -ne 0) { throw "NuGet audit command failed with exit code $($nugetStatus.commandExitCode)." }
+          if ($npmStatus.commandExitCode -gt 1 -or -not $npmStatus.reportValid) { throw "npm audit command failed with exit code $($npmStatus.commandExitCode) or produced invalid JSON." }
+          if ($nugetStatus.highOrCritical -gt 0) { throw "NuGet audit found $($nugetStatus.highOrCritical) high or critical vulnerability record(s)." }
+          if ($npmStatus.high -gt 0 -or $npmStatus.critical -gt 0) { throw "npm audit found $($npmStatus.high) high and $($npmStatus.critical) critical vulnerability record(s)." }
+      - name: uploadSecurityReports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: security-reports
+          path: TestResults/security
+          if-no-files-found: warn

@@ -1,0 +1,112 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: checkoutRepository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: validateReleaseTag
+        id: releaseMetadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - "${GITHUB_REF_NAME}" <<'PY'
+          import re
+          import sys
+
+          identifier = r"(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
+          numeric_identifier = r"(?:0|[1-9][0-9]*)"
+          pattern = rf"v{numeric_identifier}\.{numeric_identifier}\.{numeric_identifier}(?:-(?:{identifier})(?:\.(?:{identifier}))*)?(?:\+(?:{identifier})(?:\.(?:{identifier}))*)?"
+          tag = sys.argv[1]
+          if re.fullmatch(pattern, tag) is None:
+              raise SystemExit(f"Release tag is not valid SemVer: {tag}")
+          PY
+          version="${GITHUB_REF_NAME#v}"
+          docker_version="${version//+/-}"
+          repository="$(printf '%s' "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          commit_sha="${GITHUB_SHA}"
+          {
+            echo "version=${version}"
+            echo "dockerVersion=${docker_version}"
+            echo "repository=${repository}"
+            echo "commitSha=${commit_sha}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: loginToGitHubContainerRegistry
+        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: buildBackendImage
+        env:
+          imageName: ghcr.io/${{ steps.releaseMetadata.outputs.repository }}/backend
+          imageVersion: ${{ steps.releaseMetadata.outputs.dockerVersion }}
+          commitSha: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --file src/backend/Dockerfile \
+            --label org.opencontainers.image.source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label org.opencontainers.image.version="${imageVersion}" \
+            --label org.opencontainers.image.revision="${commitSha}" \
+            --tag "${imageName}:${imageVersion}" \
+            --tag "${imageName}:${imageVersion}-${commitSha}" \
+            src/backend
+
+      - name: buildFrontendImage
+        env:
+          imageName: ghcr.io/${{ steps.releaseMetadata.outputs.repository }}/frontend
+          imageVersion: ${{ steps.releaseMetadata.outputs.dockerVersion }}
+          commitSha: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --file src/frontend/Dockerfile \
+            --label org.opencontainers.image.source="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label org.opencontainers.image.version="${imageVersion}" \
+            --label org.opencontainers.image.revision="${commitSha}" \
+            --tag "${imageName}:${imageVersion}" \
+            --tag "${imageName}:${imageVersion}-${commitSha}" \
+            src/frontend
+
+      - name: publishBackendImage
+        env:
+          imageName: ghcr.io/${{ steps.releaseMetadata.outputs.repository }}/backend
+          imageVersion: ${{ steps.releaseMetadata.outputs.dockerVersion }}
+          commitSha: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker push "${imageName}:${imageVersion}"
+          docker push "${imageName}:${imageVersion}-${commitSha}"
+
+      - name: publishFrontendImage
+        env:
+          imageName: ghcr.io/${{ steps.releaseMetadata.outputs.repository }}/frontend
+          imageVersion: ${{ steps.releaseMetadata.outputs.dockerVersion }}
+          commitSha: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          docker push "${imageName}:${imageVersion}"
+          docker push "${imageName}:${imageVersion}-${commitSha}"

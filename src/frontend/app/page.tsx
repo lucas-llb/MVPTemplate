@@ -1,29 +1,30 @@
-interface HelloResponse {
-  message: string;
-}
+import { BACKEND_UNAVAILABLE_MESSAGE, getHelloMessage } from "../lib/api";
+import { getRuntimeAppConfig } from "../lib/runtime-config";
 
-const BACKEND_URL = process.env.BACKEND_URL ?? "http://localhost:5000";
-
-async function getHelloMessage(): Promise<string> {
-  try {
-    const res = await fetch(`${BACKEND_URL}/api/hello`, {
-      cache: "no-store",
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data: HelloResponse = await res.json();
-    return data.message;
-  } catch {
-    return "Backend unavailable";
-  }
-}
+export const dynamic = "force-dynamic";
 
 export default async function Home() {
   const message = await getHelloMessage();
+  const isUnavailable = message === BACKEND_UNAVAILABLE_MESSAGE;
+  const { name } = getRuntimeAppConfig();
 
   return (
-    <main style={{ fontFamily: "sans-serif", padding: "2rem" }}>
-      <h1>MvpTemplate</h1>
-      <p data-testid="backend-message">{message}</p>
+    <main className="page-shell">
+      <header className="page-header">
+        <p className="eyebrow">Webapp template</p>
+        <h1>{name}</h1>
+      </header>
+      <section className="status-card" aria-labelledby="backend-status-heading">
+        <h2 id="backend-status-heading">Backend status</h2>
+        <p
+          className={`backend-message ${isUnavailable ? "backend-message--error" : "backend-message--success"}`}
+          data-testid="backend-message"
+          role="status"
+          aria-live="polite"
+        >
+          {message}
+        </p>
+      </section>
     </main>
   );
 }

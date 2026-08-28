@@ -8,6 +8,18 @@ const config: Config = {
   },
   moduleNameMapper: {
     "^@/(.*)$": "<rootDir>/$1",
+    "\\.(css)$": "<rootDir>/styleMock.ts",
+  },
+  coverageDirectory: "<rootDir>/coverage",
+  collectCoverageFrom: [
+    "app/**/*.{ts,tsx}",
+    "lib/**/*.{ts,tsx}",
+    "!**/*.d.ts",
+  ],
+  coverageThreshold: {
+    global: {
+      statements: 70,
+    },
   },
 };
 
